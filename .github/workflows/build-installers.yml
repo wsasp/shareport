@@ -1,0 +1,170 @@
+name: Build installers
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Resolve package version
+        id: resolve
+        shell: bash
+        run: |
+          version=$(bash scripts/read-version.sh)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The release tag must match VERSION (v$version)."
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows x64 installer
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install Inno Setup 6.7.4
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $installDir = Join-Path $env:RUNNER_TEMP 'InnoSetup-6.7.4'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+          $expected = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Inno Setup installer SHA-256 mismatch.'
+          }
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', ('/DIR="{0}"' -f $installDir))
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) {
+            throw "Inno Setup installation failed with exit code $($process.ExitCode)."
+          }
+          $compiler = Join-Path $installDir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
+            throw 'Inno Setup compiler was not installed in the expected directory.'
+          }
+          "SHAREPORT_ISCC=$compiler" >> $env:GITHUB_ENV
+      - name: Build and package Windows
+        shell: pwsh
+        run: ./scripts/package.ps1 -Version $env:PACKAGE_VERSION
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shareport-lite-${{ env.PACKAGE_VERSION }}-windows-x64
+          path: |
+            out/shareport-lite-${{ env.PACKAGE_VERSION }}-win-x64-setup.exe
+            out/shareport-lite-${{ env.PACKAGE_VERSION }}-win-x64-setup.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  macos:
+    name: macOS arm64 installer
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Configure Developer ID signing and notarization
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          for secret in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_NOTARY_API_KEY_P8_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [[ -z "${!secret}" ]]; then
+              echo "::error::Configure the $secret Actions secret to build the macOS installer."
+              exit 1
+            fi
+          done
+
+          umask 077
+          key_dir=$(mktemp -d "$RUNNER_TEMP/shareport-keys.XXXXXXXX")
+          cert="$key_dir/developer-id.p12"
+          api_key="$key_dir/notary-api-key.p8"
+          trap 'rm -f -- "$cert" "$api_key"; rmdir -- "$key_dir"' EXIT
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 -D > "$cert"
+          printf '%s' "$APPLE_NOTARY_API_KEY_P8_BASE64" | base64 -D > "$api_key"
+
+          keychain="$RUNNER_TEMP/shareport-signing.keychain-db"
+          keychain_password=$(openssl rand -hex 32)
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert" -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk -F '"' '$2 ~ /^Developer ID Application: / { print $2 }')
+          if [[ -z "$identity" || "$identity" == *$'\n'* ]]; then
+            echo '::error::The PKCS#12 file must contain one valid Developer ID Application identity and its private key.'
+            exit 1
+          fi
+
+          profile=shareport-notary
+          xcrun notarytool store-credentials "$profile" --keychain "$keychain" \
+            --key "$api_key" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID"
+          {
+            printf 'SHAREPORT_MAC_SIGN_IDENTITY=%s\n' "$identity"
+            printf 'SHAREPORT_MAC_NOTARY_PROFILE=%s\n' "$profile"
+            printf 'SHAREPORT_MAC_KEYCHAIN=%s\n' "$keychain"
+          } >> "$GITHUB_ENV"
+      - name: Build, sign and notarize macOS
+        shell: bash
+        run: bash scripts/package-macos.sh "$PACKAGE_VERSION"
+      - name: Remove temporary signing keychain
+        if: always()
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/shareport-signing.keychain-db"
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain"
+          fi
+      - name: Upload macOS installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shareport-lite-${{ env.PACKAGE_VERSION }}-macos-arm64
+          path: |
+            out/macos-${{ env.PACKAGE_VERSION }}/shareport-lite-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg
+            out/macos-${{ env.PACKAGE_VERSION }}/shareport-lite-${{ env.PACKAGE_VERSION }}-macos-arm64.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0

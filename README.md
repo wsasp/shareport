@@ -66,3 +66,17 @@ bash scripts/package-macos.sh
 升级前从菜单栏退出云桥lite，再替换 `.app`。新版首次打开时会备份现有数据库，备份文件为 `shareport-before-upgrade.sqlite3`。卸载前可在 macOS 的登录项设置中移除云桥lite，再退出应用并将 `.app` 移到废纸篓。应用数据和已接收文件会保留。
 
 收件和发布目录首发覆盖本地 APFS 卷。访问桌面、文稿、下载和外接卷时，按 macOS 提示授权所需位置。如果同网设备连接超时，在「系统设置 → 网络 → 防火墙」中检查云桥lite 的入站权限。
+
+## GitHub Actions 自动打包
+
+推送与 [VERSION](VERSION) 一致的 `vX.Y.Z` 标签会触发 Windows x64 和 macOS Apple Silicon 打包。也可以在 **Actions → Build installers → Run workflow** 手动构建选定的分支，版本号取自该分支的 `VERSION`。运行完成后，在 **Artifacts** 下载 Windows `.exe` 或 macOS `.dmg` 及对应的 SHA-256 校验文件。
+
+Windows 任务可独立运行。macOS 签名和公证需要在 **Settings → Secrets and variables → Actions** 配置以下仓库密钥。
+
+| Secret | 值 |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12_BASE64` | 包含 Developer ID Application 证书和私钥的 `.p12` 文件，使用 Base64 编码。 |
+| `MACOS_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设置的密码。 |
+| `APPLE_NOTARY_API_KEY_P8_BASE64` | 用于公证的 App Store Connect 团队 API 密钥 `.p8` 文件，使用 Base64 编码。 |
+| `APPLE_NOTARY_KEY_ID` | App Store Connect API 密钥的 Key ID。 |
+| `APPLE_NOTARY_ISSUER_ID` | App Store Connect API 团队密钥的 Issuer ID。 |
