@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>云桥lite</string>
+    <key>CFBundleExecutable</key>
+    <string>shareport-lite</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.shareportlite.app</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>SharePort Lite</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.0.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>读取你选择发布的桌面文件，或把收件保存到你指定的桌面目录。</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>读取你选择发布的文稿，或把收件保存到你指定的文稿目录。</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>读取你选择发布的下载文件，或把收件保存到你指定的下载目录。</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>访问你明确选择用于发布或收件的本地 APFS 外接卷。</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>让同一局域网内的设备浏览、下载和上传你所分享或接收的文件。</string>
+</dict>
+</plist>
